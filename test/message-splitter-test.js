@@ -1186,9 +1186,9 @@ test('Fail on too many child nodes', (t, done) => {
 });
 
 test('Keep parsing siblings after a bogus boundary on an rfc822 leaf', (t, done) => {
-    // a message/rfc822 part that was not inlined is a plain leaf, so it owns the boundary
-    // its own boundary= parameter declares. Retiring the enclosing multipart instead would
-    // hide every following part, attachments included
+    // a message/rfc822 part that was not inlined is a plain leaf. Its boundary= parameter
+    // means nothing, so its body stays whole, and retiring the enclosing multipart instead
+    // would hide every following part, attachments included
     testStructure(
         t,
         done,
@@ -1208,8 +1208,50 @@ test('Keep parsing siblings after a bogus boundary on an rfc822 leaf', (t, done)
             '\r\n' +
             'PAYLOAD\r\n' +
             '--OUT--\r\n',
-        ['multipart/mixed', 'message/rfc822', 'text/plain', 'application/octet-stream']
+        ['multipart/mixed', 'message/rfc822', 'application/octet-stream']
     );
+});
+
+// A boundary= parameter is only meaningful on a multipart. Honouring it on a leaf split the
+// leaf at the first matching delimiter line and dropped everything after it, so a scanner
+// saw a prefix of a body or attachment that every mail client shows in full
+// (GHSA-pggg-4f59-cwj6)
+for (const contentType of ['text/html', 'text/plain', 'application/octet-stream']) {
+    test(`Keep the whole body of a ${contentType} leaf that carries a boundary parameter`, (t, done) => {
+        let message =
+            'Content-Type: multipart/mixed; boundary=OUTER\r\n' +
+            '\r\n' +
+            '--OUTER\r\n' +
+            `Content-Type: ${contentType}; boundary=X\r\n` +
+            '\r\n' +
+            'before\r\n' +
+            '--X\r\n' +
+            'after\r\n' +
+            '--X--\r\n' +
+            'tail\r\n' +
+            '--OUTER\r\n' +
+            'Content-Type: text/plain\r\n' +
+            '\r\n' +
+            'next\r\n' +
+            '--OUTER--\r\n';
+
+        let sizes = [1, 7, 64 * 1024];
+        t.plan(sizes.length * 4);
+
+        forEachChunkSize(t, done, message, sizes, undefined, (err, result) => {
+            t.assert.ifError(err);
+            t.assert.strictEqual(result.raw, message);
+            t.assert.deepStrictEqual(result.nodes, ['multipart/mixed', contentType, 'text/plain']);
+            t.assert.deepStrictEqual(
+                result.content.map(part => part.value),
+                ['', 'before\r\n--X\r\nafter\r\n--X--\r\ntail', 'next']
+            );
+        });
+    });
+}
+
+test('Keep the whole body of a root leaf that carries a boundary parameter', (t, done) => {
+    testStructure(t, done, 'Content-Type: text/html; boundary=X\r\n\r\n<p>before</p>\r\n--X\r\n<p>after</p>\r\n', ['text/html']);
 });
 
 test('Report a body that is only a line ending', (t, done) => {
