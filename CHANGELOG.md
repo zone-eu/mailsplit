@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.4.32](https://github.com/zone-eu/mailsplit/compare/v5.4.31...v5.4.32) (2026-12-19)
+
+
+### Bug Fixes
+
+* honour a boundary parameter only on a multipart part ([aca46e3](https://github.com/zone-eu/mailsplit/commit/aca46e359b971b9dbc1f92eef26c2e0ce8ff2690))
+
 ## [5.4.31](https://github.com/zone-eu/mailsplit/compare/v5.4.30...v5.4.31) (2026-11-15)
 
 
