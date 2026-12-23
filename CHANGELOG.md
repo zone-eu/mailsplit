@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.33](https://github.com/zone-eu/mailsplit/compare/v5.4.32...v5.4.33) (2026-12-23)
+
+
+### Bug Fixes
+
+* end a header block at the first line that is not a header field ([917c4fc](https://github.com/zone-eu/mailsplit/commit/917c4fc2bf624e33a9f3a755fc1efc690b0804e3))
+* report a body that is only a line ending at any write size ([5772e3b](https://github.com/zone-eu/mailsplit/commit/5772e3baa49b18174be34e19c0dd6f57d22f77b7))
+
 ## [5.4.32](https://github.com/zone-eu/mailsplit/compare/v5.4.31...v5.4.32) (2026-12-19)
 
 
