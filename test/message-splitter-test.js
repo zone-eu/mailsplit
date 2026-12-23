@@ -1687,3 +1687,36 @@ test('Do not count the content of a part without the empty line as header data',
         done();
     });
 });
+
+test('Report a body that is only a line ending at any write size', (t, done) => {
+    // held back as the pending line, the line ending arrives glued to the delimiter line,
+    // and whether the part reported a body depended on where the writes fell. It also
+    // depended on the delimiter: in front of the closing one no body was reported at all
+    let message =
+        'Content-Type: multipart/mixed; boundary=B\r\n' +
+        '\r\n' +
+        '--B\r\n' +
+        'Content-Type: text/plain\r\n' +
+        '\r\n' +
+        '\r\n' +
+        '--B\r\n' +
+        '\r\n' +
+        '\n' +
+        '--B\r\n' +
+        'Content-Type: text/plain\r\n' +
+        '\r\n' +
+        '\r\n' +
+        '--B--\r\n';
+
+    let sizes = [1, 2, 3, 7, 64, message.length];
+    t.plan(sizes.length * 3);
+
+    forEachChunkSize(t, done, message, sizes, undefined, (err, result) => {
+        t.assert.ifError(err);
+        t.assert.deepStrictEqual(
+            result.content.map(entry => entry.value),
+            ['', '\r\n', '\n', '\r\n']
+        );
+        t.assert.strictEqual(result.raw, message);
+    });
+});
