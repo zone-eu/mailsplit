@@ -1157,8 +1157,8 @@ test('Handle a closing delimiter without a parent multipart', (t, done) => {
 
 test('Count a header line for at least 64 bytes', (t, done) => {
     // a parsed line costs a fixed overhead on top of its bytes, so every line is charged
-    // the floor: 20 one byte lines are 60 bytes on the wire and 1280 against the limit
-    let message = 'Subject: t\r\n' + 'a\r\n'.repeat(20) + '\r\nbody\r\n';
+    // the floor: 20 two byte lines are 80 bytes on the wire and 1280 against the limit
+    let message = 'Subject: t\r\n' + 'a:\r\n'.repeat(20) + '\r\nbody\r\n';
 
     t.plan(3);
     splitInChunks(message, 4096, { maxHeadSize: 1000 }, err => {
@@ -1529,4 +1529,161 @@ test('What follows a closed quoted boundary is not part of it', (t, done) => {
         '--b--\r\n';
 
     testStructure(t, done, message, ['multipart/mixed', 'text/html', 'application/octet-stream']);
+});
+
+// A part written without the empty line between its headers and its content. Python and
+// postal-mime end the headers at the first line that can not be a header field, so the
+// content has to be found here as well, or a scanner built on this never sees a file that
+// the reader behind it shows.
+const UNTERMINATED_HEAD = 'Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=x.bin\r\nContent-Transfer-Encoding: base64\r\n';
+const UNTERMINATED_CONTENT = 'dGVzdCBhdHRhY2htZW50IGNvbnRlbnQK';
+const UNTERMINATED_START = 'Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n--b\r\n';
+const UNTERMINATED_NODES = ['multipart/mixed', 'text/plain', 'application/octet-stream'];
+
+const testUnterminatedHead = (t, done, message, expectedNodes, expectedContent) => {
+    testStructure(t, done, message, expectedNodes, 1, single => {
+        t.assert.deepStrictEqual(
+            single.content.map(entry => entry.value),
+            expectedContent
+        );
+        done();
+    });
+};
+
+test('Find the content of a part without the empty line in front of the next part', (t, done) => {
+    testUnterminatedHead(
+        t,
+        done,
+        UNTERMINATED_START + UNTERMINATED_HEAD + UNTERMINATED_CONTENT + '\r\n--b\r\nContent-Type: text/plain\r\n\r\nbye\r\n--b--\r\n',
+        UNTERMINATED_NODES.concat('text/plain'),
+        ['', 'See attached.', UNTERMINATED_CONTENT, 'bye']
+    );
+});
+
+test('Find the content of a part without the empty line in front of the closing delimiter', (t, done) => {
+    testUnterminatedHead(t, done, UNTERMINATED_START + UNTERMINATED_HEAD + UNTERMINATED_CONTENT + '\r\n--b--\r\n', UNTERMINATED_NODES, [
+        '',
+        'See attached.',
+        UNTERMINATED_CONTENT
+    ]);
+});
+
+test('Find the content of a part without the empty line at the end of the input', (t, done) => {
+    testUnterminatedHead(t, done, UNTERMINATED_START + UNTERMINATED_HEAD + UNTERMINATED_CONTENT, UNTERMINATED_NODES, [
+        '',
+        'See attached.',
+        UNTERMINATED_CONTENT
+    ]);
+});
+
+test('Keep an empty line after the content of a part without the empty line in the body', (t, done) => {
+    // the empty line used to end the header block, with the content in it, and the body was empty
+    testUnterminatedHead(t, done, UNTERMINATED_START + UNTERMINATED_HEAD + UNTERMINATED_CONTENT + '\r\n\r\n--b--\r\n', UNTERMINATED_NODES, [
+        '',
+        'See attached.',
+        UNTERMINATED_CONTENT + '\r\n'
+    ]);
+});
+
+test('Find the parts of a multipart without the empty line after its headers', (t, done) => {
+    testUnterminatedHead(
+        t,
+        done,
+        UNTERMINATED_START +
+            'Content-Type: multipart/mixed; boundary=c\r\n--c\r\n' +
+            UNTERMINATED_HEAD +
+            '\r\n' +
+            UNTERMINATED_CONTENT +
+            '\r\n--c--\r\n--b--\r\n',
+        ['multipart/mixed', 'text/plain', 'multipart/mixed', 'application/octet-stream'],
+        ['', 'See attached.', '', UNTERMINATED_CONTENT]
+    );
+});
+
+test('Find the parts of a message without the empty line after its headers', (t, done) => {
+    testUnterminatedHead(
+        t,
+        done,
+        'Subject: test\r\nContent-Type: multipart/mixed; boundary=b\r\n--b\r\n' + UNTERMINATED_HEAD + '\r\n' + UNTERMINATED_CONTENT + '\r\n--b--\r\n',
+        ['multipart/mixed', 'application/octet-stream'],
+        ['', UNTERMINATED_CONTENT]
+    );
+});
+
+test('Find the message inside an inlined message/rfc822 without the empty line', (t, done) => {
+    testUnterminatedHead(
+        t,
+        done,
+        UNTERMINATED_START + 'Content-Type: message/rfc822\r\nContent-Disposition: inline\r\nno header here\r\n--b--\r\n',
+        ['multipart/mixed', 'text/plain', 'message/rfc822', 'text/plain'],
+        ['', 'See attached.', '', 'no header here']
+    );
+});
+
+test('Emit a part that is nothing but headers in front of the next part', (t, done) => {
+    testUnterminatedHead(
+        t,
+        done,
+        UNTERMINATED_START + UNTERMINATED_HEAD + '--b\r\nContent-Type: text/plain\r\n\r\nbye\r\n--b--\r\n',
+        UNTERMINATED_NODES.concat('text/plain'),
+        ['', 'See attached.', '', 'bye']
+    );
+});
+
+test('Round trip a part that is nothing but headers in front of the closing delimiter', (t, done) => {
+    // the header lines used to go out twice, once from the node and once as data
+    testUnterminatedHead(t, done, UNTERMINATED_START + UNTERMINATED_HEAD + '--b--\r\n', UNTERMINATED_NODES, ['', 'See attached.', '']);
+});
+
+test('End a header block at a line that is not a header field', (t, done) => {
+    // what follows such a line is content to Python and postal-mime, so a Content-Type
+    // behind it may not be honoured here either
+    let hidden = 'not a header\r\n' + UNTERMINATED_HEAD + '\r\n' + UNTERMINATED_CONTENT;
+    testUnterminatedHead(
+        t,
+        done,
+        UNTERMINATED_START + 'X-First: 1\r\n' + hidden + '\r\n--b--\r\n',
+        ['multipart/mixed', 'text/plain', 'text/plain'],
+        ['', 'See attached.', hidden]
+    );
+});
+
+test('End a header block at a line of carriage returns and at a field name that is not printable ASCII', (t, done) => {
+    let first = '\r\r\nContent-Type: text/html\r\n\r\none';
+    let second = 'X\xa0: 1\r\nContent-Type: text/html\r\n\r\ntwo';
+    testUnterminatedHead(
+        t,
+        done,
+        'Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nX-First: 1\r\n' + first + '\r\n--b\r\n' + second + '\r\n--b--\r\n',
+        ['multipart/mixed', 'text/plain', 'text/plain'],
+        ['', first, second]
+    );
+});
+
+test('Keep reading lines that are header fields, folds and mbox separators as headers', (t, done) => {
+    let message =
+        'From sender@example.com Thu Jan  1 00:00:00 1970\r\n' +
+        'Subject : spaced\r\n' +
+        ': no name\r\n' +
+        'X-Folded: a\r\n' +
+        '\tb\r\n' +
+        ' \r\n' +
+        'From misplaced separator\r\n' +
+        'Content-Type: multipart/mixed; boundary=b\r\n' +
+        '\r\n' +
+        '--b\r\npost / HTTP/1.1\r\nContent-Type: text/html\r\n\r\n<p>html</p>\r\n--b--\r\n';
+
+    testStructure(t, done, message, ['multipart/mixed', 'text/html']);
+});
+
+test('Do not count the content of a part without the empty line as header data', (t, done) => {
+    let content = (UNTERMINATED_CONTENT + '\r\n').repeat(100);
+    let message = UNTERMINATED_START + UNTERMINATED_HEAD + content + '--b--\r\n';
+
+    t.plan(2);
+    splitInChunks(message, 4096, { maxHeadSize: 1000 }, (err, result) => {
+        t.assert.ifError(err);
+        t.assert.strictEqual(result.content[2].value, content.slice(0, -2));
+        done();
+    });
 });
