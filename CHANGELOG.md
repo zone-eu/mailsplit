@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.4.34](https://github.com/zone-eu/mailsplit/compare/v5.4.33...v5.4.34) (2026-12-29)
+
+
+### Bug Fixes
+
+* update dependencies ([413928e](https://github.com/zone-eu/mailsplit/commit/413928ec7892277a9cb09d529cba496b2de09978))
+
 ## [5.4.33](https://github.com/zone-eu/mailsplit/compare/v5.4.32...v5.4.33) (2026-12-23)
 
 
